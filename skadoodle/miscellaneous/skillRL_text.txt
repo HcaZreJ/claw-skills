@@ -1,0 +1,505 @@
+今天我们要聊的这篇文章，是由北卡罗来纳大学教堂山分校（UNC-Chapel Hill）、芝加哥大学（UChicago）等多家顶尖机构联合推出的新作——SKILLRL。这篇发表于 2026 年 2 月的论文，针对的是目前大语言模型（LLM）Agent 领域一个非常痛点的问题：Agent 的“健忘症”。
+
+我们知道，现在的 LLM Agent 虽然在执行单个任务时表现惊艳，但它们大多是“一锤子买卖”——做完一个任务，经验就丢了，下一个任务还得从头再来。虽然也有人尝试给 Agent 加上“外挂内存”（Memory），把做过的轨迹存下来，但这种简单粗暴的“记流水账”方式，往往带来了大量的噪声和冗余，Agent 很难从中提取出真正有用的“技能”。
+
+这篇文章的核心洞察非常有意思：真正的学习不是死记硬背，而是通过“抽象”形成“技能”。作者提出的 SKILLRL 框架，不仅能把成功的经验沉淀为技能（Skills），还能把失败的教训转化为避坑指南，更重要的是，它让这个技能库随着 Agent 的训练一起“递归进化”。结果也非常硬核，在 ALFWorld 和 WebShop 等基准测试上取得了 SOTA 的成绩，性能提升超过 15.3%。如果你对 Reinforcement Learning (RL)、Agent Evolution 或者 Memory Mechanism 感兴趣，这篇文章绝对值得一读。
+
+1. Introduction (引言)
+
+在这一章，作者开门见山地指出了当前 LLM Agent 面临的“孤岛困境”，并犀利地指出了现有 Memory-based 方法的弊端。这不仅是提出问题的过程，更是对“什么是有效学习”这一本质问题的深度思考。
+
+1.1 为什么 Agent 总是“学不会”？
+
+文章一上来就肯定了 LLM Agents 在复杂任务（比如 Web Navigation、Deep Research）上的惊人能力。但是，作者话锋一转，指出了一个致命弱点："Each task execution remains largely episodic."（每个任务的执行在很大程度上仍然是情节性的/片段化的）。
+
+简单来说，现在的 Agent 就像是一个永远在“重新开始”的玩家。它们在孤立的环境中运行，无法从过去的成功或失败中吸取教训。这就导致了一个核心挑战：
+
+❓
+
+Core Challenge:
+
+How can agents efficiently learn from experience and transfer that knowledge to other tasks?
+
+（Agent 如何才能高效地从经验中学习，并将这些知识迁移到其他任务中？）
+
+1.2 对“外挂内存”流派的批判性思考
+
+为了解决这个问题，学术界之前的主流做法是 Memory-based methods。逻辑很简单：既然记不住，那就把做过的轨迹（Trajectory）存到数据库里，下次遇到类似任务检索出来参考一下（类似于 RAG 的思路）。
+
+但作者在这里提出了非常尖锐的批评。这种存“原始轨迹”（Raw Trajectories）的方法有两个大坑：
+
+1.
+
+冗余且噪点多（Redundant and Noise-heavy）： 原始的交互记录往往很长，包含了很多废话或者无效步骤，模型很难从这一堆“流水账”里提取出关键信息。
+
+2.
+
+缺乏抽象（Lack of Abstraction）： 即便是最近一些尝试压缩轨迹的方法，也只是在“模仿”过去的解法，而没有提炼出核心原则，也没有调整 Agent 内部的策略（Policy）来适应这些记忆。
+
+这就导致了一个两难的局面：信息密度（Information Density）和噪声（Noise）之间的权衡难以拿捏，甚至可能导致性能下降（如图 1(b) 所示）。
+
+1.3 SKILLRL 的核心洞察：从“记忆”到“技能”
+
+作者认为，之前的路子走偏了，因为它们忽略了一个关键点：
+
+💡
+
+Key Insight:
+
+Effective experience transfer requires abstraction.
+
+（有效的经验迁移需要抽象。）
+
+这就好比人类专家，我们不会记住每一次操作的每一个细节，而是会发展出技能（Skills）——这是一种紧凑的、可复用的策略，抓住了完成特定子任务的本质。
+
+基于这个洞察，作者提出了 SKILLRL 框架。它的野心很大，旨在通过自动技能发现（Automatic Skill Discovery）和递归技能进化（Recursive Evolution），架起“原始经验”和“高效策略提升”之间的桥梁。
+
+1.4 SKILLRL 是如何工作的？
+
+作者简要预告了 SKILLRL 的三个杀手锏：
+
+•
+
+经验蒸馏机制（Experience-based Skill Distillation）：
+
+◦
+
+这不是简单的存储。对于成功的案例，它将其保留为演示（Demonstrations）；
+
+◦
+
+对于失败的案例，它将其合成为简明的失败教训（Failure Lessons），专门用来消除上下文中的噪声。
+
+•
+
+分层技能库（Hierarchical Skill Bank - SKILLBANK）：
+
+◦
+
+在这个库里，技能被分为了两类：通用技能（General Skills）用于宏观的战略指导，特定任务技能（Task-specific Skills）用于具体的启发式操作。
+
+◦
+
+为什么要这么做？ 这种抽象让 Agent 在决策时可以按需检索，大大减少了 Token 的消耗，同时提升了推理的有效性。
+
+•
+
+递归进化机制（Recursive Skill Evolution）：
+
+◦
+
+这是最酷的部分。在强化学习（RL）的过程中，技能库不是死的，而是活的。
+
+◦
+
+Agent 会在每个验证周期后分析失败模式，生成新技能或优化旧技能。这样，技能库和 Agent 的策略（Policy）就能共同进化（Co-evolve）。
+
+2. Preliminaries (背景知识)
+
+首先，让我们把目光投向 Agent 的基本工作流。作者在这里建立了一套标准的数学描述，用来规范化我们对 Agent 的理解。
+
+我们可以把 Agent 看作是一个在交互式环境 $mathcal{E}$ 中“闯关”的玩家：
+
+•
+
+时间步（Timestep）$t$：在每一个时刻 $t$，Agent 都会观察到一个状态（State）o_t \in \mathcal{O}。
+
+•
+
+动作（Action）$a_t$：基于观察到的状态，Agent 会选择一个动作a_t \in \mathcal{A}。
+
+•
+
+反馈（Feedback）：环境会给出一个奖励（Reward） $r_t$ 以及下一个状态 $o_{t+1}$。
+
+这一连串的交互过程，就构成了一条轨迹（Trajectory），记作 $tau$：
+
+这条轨迹捕捉了 Agent 与环境交互的完整情节（Episode）。
+
+在这个过程中，任务是通过自然语言描述 $d$ 来指定的。LLM-based Agent 本质上是一个参数为 $theta$ 的模型，它实现了一个策略 $pi_theta(a_t | o_{le t}, d, c)$。
+
+💡
+
+Key Concept: Context $c$
+
+注意这里的 $c$，它代表了额外的上下文（Additional Context），比如技能（Skills）或者演示（Demonstrations）。这正是 SKILLRL 发挥作用的地方——通过优化这个 $c$ 来辅助决策。
+
+我们的目标是学习一个策略，使得期望回报（Expected Return）最大化：
+
+同时，这里还有一个很现实的约束条件：上下文的长度不能无限长，必须满足 $|c| le L_{max}$。这就意味着，Agent 不能把所有的历史经验都塞进 Prompt 里，必须学会“取其精华”。
+
+3. SKILLRL：从经验到技能的进化引擎
+
+在这一章，作者正式抛出了 SKILLRL 框架的全貌。这是一个旨在填补“原始交互体验”与“策略提升”之间鸿沟的系统，核心在于两个关键词：自动技能发现（Automatic Skill Discovery）和递归技能进化（Recursive Skill Evolution）。
+
+3.1 经验蒸馏：把“流水账”变“教科书” (Experience-based Skill Distillation)
+
+我们在第一章提到，原始的轨迹（Trajectories）往往是冗长且充满噪声的。如果直接把这些原始数据喂给模型，就像是把一整本没划重点的教科书丢给学生，效果通常不好。
+
+作者在这里引入了一个教师模型（Teacher Model, \mathcal{M}_T），它的任务就是把这些“流水账”蒸馏成紧凑、可执行的知识。
+
+💡
+
+核心策略：区别对待成功与失败
+
+作者并没有“一视同仁”地处理所有数据，而是根据结果将轨迹分为了两类：成功轨迹（$\tau^+$）和失败轨迹（$\tau^-$）。
+
+1.
+
+针对成功轨迹 (\tau^+ \in \mathcal{T}^+)：
+
+提取其中的战略模式（Strategic Patterns）。
+
+教师模型会分析：
+
+•
+
+关键的决策点在哪里？
+
+•
+
+正确行动背后的推理是什么？
+
+•
+
+有哪些模式是可以迁移到其他任务上的？
+
+2.
+
+针对失败轨迹 (\tau^- \in \mathcal{T}^-)：
+
+失败的轨迹往往更长（因为 Agent 在瞎逛），包含更多的噪声。如果直接作为负面案例放到 Context 里，会极大地浪费 Token 且干扰模型。因此，作者的做法是将它们合成为简明的失败教训（Concise Failure Lessons）：
+
+这是一个反事实思考（Counterfactual）的过程。系统会识别：
+
+•
+
+故障点在哪里？
+
+•
+
+推理或行动哪里错了？
+
+•
+
+本该怎么做？
+
+•
+
+防止类似失败的通用原则是什么？
+
+Deep Dive: 为什么要这么麻烦地处理失败数据？
+
+很多 Agent 训练方法只保留成功的轨迹，直接丢弃失败的尝试。但作者认为，失败是极具价值的负样本。通过将冗长的失败轨迹转化为精炼的“避坑指南”，模型可以在不增加过多上下文负担的情况下，学会如何避免已知的错误。
+
+3.2 构建分层技能库：SKILLBANK (Hierarchical Skill Library Construction)
+
+有了蒸馏出来的知识，下一步就是怎么存。作者参考了 Anthropic 关于 Agent Skills 的设计原则，构建了一个分层的技能库——SKILLBANK。
+
+这个库被设计为两层结构，非常清晰：
+
+1.
+
+通用技能（General Skills, $S_g$）：
+
+这是“内功心法”。它们捕捉的是跨任务的通用战略原则。
+
+•
+
+探索策略（例如：系统性搜索模式，优先探索未访问的节点）；
+
+•
+
+状态管理（例如：在行动前验证前提条件）；
+
+•
+
+目标追踪（例如：维护进度计数器）。
+
+•
+
+特点：适用于环境中的所有任务类型。
+
+2.
+
+特定任务技能（Task-Specific Skills, $S_k$）：
+
+这是“具体招式”。它们编码了特定任务类别 k 的专门知识。
+
+•
+
+特定领域的动作序列；
+
+•
+
+任务特有的前提条件和约束；
+
+•
+
+该类任务常见的失败模式。
+
+•
+
+特点：通过按任务类型组织轨迹，系统可以提取出细粒度的、互补的策略。
+
+技能检索（Skill Retrieval）：
+
+在推理（Inference）阶段，面对一个任务描述 $d$，Agent 该如何调用这些技能呢？
+
+•
+
+通用技能 S_g：作为基础指导，始终包含在 Context 中。
+
+•
+
+特定任务技能：通过语义相似度进行动态检索。
+
+其中，$e_d$ 和 e_s 分别是任务描述和技能的 Embedding，$delta$ 是相似度阈值。这样，Agent 就能在有限的上下文窗口内，精准地获取最相关的“锦囊妙计”。
+
+3.3 递归技能进化：让技能库“活”起来 (Recursive Skill Evolution)
+
+这是 SKILLRL 最具创新性的部分。传统的 RAG 或 Memory 方法，知识库往往是静态的或者仅仅是追加式的。但 SKILLRL 引入了进化（Evolution）的概念。
+
+这里解决了一个经典的“鸡生蛋”问题：如果 Base Agent 根本不知道怎么用技能，你给它再好的技能也没用。
+
+⚠️
+
+Critical Observation:
+
+Simply providing skills to an unchanged model yields limited benefit.
+
+（仅仅向未改变的模型提供技能，收益非常有限。）
+
+因此，在开始 RL 训练之前，必须先进行一波 SFT（Supervised Fine-Tuning）。
+
+1.
+
+教师模型 \mathcal{M}_T 生成 N 个技能增强的推理轨迹（Skill-Augmented Reasoning Traces），记作 \mathcal{D}_{SFT}。这些轨迹展示了如何检索、解释和应用技能来进行决策。
+
+2.
+
+Base Agent 在这些数据上进行微调：
+
+这一步得到的 $\pi_{\theta_{sft}}$，既是 RL 的起点，也是后续 KL 散度约束的参考策略（Reference Policy）。
+
+静态的技能库无法预见 Agent 未来会遇到的所有情况。随着 Agent 策略的提升，它会探索到新的状态区域，遇到旧技能无法解决的新问题。
+
+SKILLRL 的解决方案是建立一个闭环：
+
+1.
+
+监控与采样：在每个验证周期（Validation Epoch）后，监控各任务类别的成功率 $Acc(C)$。
+
+2.
+
+触发进化：只有当某类任务的 $Acc(C) < delta$（表现不佳）时，才触发进化机制。系统会收集验证集中的失败轨迹 \mathcal{T}_{val}^-。
+
+3.
+
+分析与更新：教师模型再次上场，分析这些新的失败案例，识别当前技能库覆盖不到的漏洞，生成新技能或优化旧技能：
+
+4.
+
+合并：
+
+这个过程形成了一个良性循环：Agent 变强 \rightarrow 遇到更难的挑战 \rightarrow 技能库扩充 \rightarrow Agent 进一步变强。
+
+最后，在每一轮迭代中，使用 GRPO 来优化这个“技能增强”的策略。
+
+对于每个任务 $d$，Agent 先检索相关技能，然后采样 G 条完整轨迹。每条轨迹 \tau^{(i)} 获得一个二值奖励 $R_i in {0, 1}$（成功/失败）。
+
+优势函数 A_i 的计算同前文。策略更新公式为：
+
+这里的关键在于，重要性比率 \rho_i 是基于技能增强的上下文（Skill-Augmented Context）计算的：
+
+这就确保了 RL 的优化过程是在“学会使用技能”这个大前提下进行的。
+
+本章小结
+
+SKILLRL 的核心魅力在于它把“经验”变成了一种动态的资产。通过经验蒸馏，它把冗余的轨迹变成了精炼的技能；通过分层存储，它实现了高效的检索；通过递归进化，它让技能库随着 Agent 一起成长。这就好比一个武林高手，不仅内功（通用技能）深厚，还能在实战中不断领悟新招式（特定技能），并且知道在什么情况下用什么招（检索与SFT），最终通过不断的实战演练（RL）达到融会贯通的境界。
+
+4. Experiments (实验)
+
+在这一章，作者在九个极具挑战性的基准测试上对 SKILLRL 进行了严苛的评估。实验不仅回答了“SKILLRL 强不强”，更深入剖析了“它为什么强”以及“每个组件到底贡献了多少”。
+
+4.1 Experimental Setup (实验设置)
+
+作者选择了三个不同维度的环境来全方位测试 Agent 的能力：
+
+1.
+
+ALFWorld：这就好比是一个基于文本的“模拟人生”。Agent 需要通过文本指令在虚拟房间里导航，与物体互动，完成家庭任务（比如“把热苹果放在桌子上”）。这考验的是 Agent 的规划和决策能力。
+
+2.
+
+WebShop：一个模拟电商购物的网站环境。Agent 需要根据用户的模糊指令，在包含数千种商品的网站上搜索、浏览，最终买到最符合要求的商品。这考验的是 Agent 在复杂信息环境下的搜索和匹配能力。
+
+3.
+
+Search-Augmented QA (搜索增强问答)：包括 7 个数据集（如 HotpotQA, 2Wiki, MuSiQue 等）。这些任务要求 Agent 不仅仅是回答问题，还要学会使用搜索引擎去查找多跳（Multi-hop）的证据。这考验的是 Agent 的知识检索和推理能力。
+
+为了证明 SKILLRL 的含金量，作者找来了四类“重量级”对手：
+
+1.
+
+闭源大模型 (Closed-source LLMs)：包括 GPT-4o 和 Gemini-1.5-Pro。它们代表了当前通用推理能力的巅峰。
+
+2.
+
+基于提示词的 Agent (Prompt-based Agentic Methods)：包括 ReAct（经典的推理+行动框架）和 Reflexion（带自我反思机制）。
+
+3.
+
+基于内存的方法 (Memory-based Methods)：包括 Mem0、ExpeL 和 MemP。这些方法试图通过外挂内存来存储经验，但不更新模型参数。
+
+4.
+
+强化学习方法 (RL-based Methods)：包括 RLOO 和 GRPO（也就是 SKILLRL 的底座算法）。
+
+5.
+
+记忆增强的 RL 方法 (Memory-Augmented RL)：包括 EvolveR 和 MemRL。这些是 SKILLRL 最直接的竞争对手。
+
+•
+
+Base Model：使用了 Qwen2.5-7B-Instruct。这是一个 70 亿参数的开源模型，作者特意选它来证明——只要方法对，小模型也能逆袭大模型。
+
+•
+
+Teacher Model：使用了 OpenAI o3。它主要负责“经验蒸馏”和 SFT 数据的生成，相当于 Agent 的“私教”。
+
+•
+
+RL Training：采用了 GRPO 算法，学习率设为 $1 times 10^{-6}$，Batch size 为 16。
+
+4.2 Main Results (主要结果)
+
+让我们先看最震撼的对比结果（见表 1）：
+
+•
+
+在 ALFWorld 上：SKILLRL 达到了 89.9% 的成功率。
+
+•
+
+在 WebShop 上：SKILLRL 达到了 72.7% 的成功率。
+
+Key Takeaway 1: 吊打 Prompt-based 方法
+
+SKILLRL 比最好的 Prompt-based 基线高出了一大截（在 ALFWorld 上高出近 40%）。
+
+为什么？
+
+这就验证了作者在第一章的观点：In-context learning 虽然能利用过去的经验，但它很难从冗长的轨迹中提取出真正可执行的知识（Actionable Knowledge）。Agent 读了一堆“流水账”，还是不知道该怎么做。
+
+Key Takeaway 2: 超越原生 RL (Vanilla RL)
+
+相比于只用 GRPO 训练（77.6%），SKILLRL 提升了 12.3%。
+
+本质是什么？
+
+在 Cool 和 Pick2 这种复杂子任务上，SKILLRL 的优势高达 23.0%。这说明，结构化的技能先验 (Structured Skill Priors) 极大地加速了稀疏奖励环境下的学习。技能库就像是给 Agent 开了“上帝视角”的攻略，让它少走了很多弯路。
+
+Key Takeaway 3: 优于记忆增强 RL (Memory-Augmented RL)
+
+这是最关键的对比。SKILLRL 显著优于 MemRL 和 EvolveR。
+
+区别在哪里？
+
+MemRL 只更新内存不更新策略（Policy Frozen），导致策略无法适应新知识；EvolveR 虽然都更新，但它存的是粗糙的轨迹。而 SKILLRL 做到了策略与技能库的协同进化 (Co-evolution)，且存的是高度抽象的技能。
+
+在 QA 任务上（见表 2），SKILLRL 同样表现出色，平均得分 47.1%，超越了 Search-R1 (38.5%) 和 EvolveR (43.1%)。
+
+特别值得一提的是在 Bamboogle 这种极需多跳推理的任务上，SKILLRL 甚至超过了 EvolveR 19.4%。这说明，分层技能不仅能指导动作，还能指导信息的合成与推理。
+
+4.3 Analysis (深入分析)
+
+作者通过拆解各个组件，量化了它们的贡献（见表 3）：
+
+1.
+
+去掉分层结构 (w/o Hierarchical Structure)：性能下降约 13%。说明通用技能 (General Skills) 提供了必要的战略指导，不能只有具体的战术动作。
+
+2.
+
+去掉技能库改用原始轨迹 (w/o Skill Library - Raw Trajectories)：性能暴跌 (最大降幅达 25%)。
+
+❓
+
+Deep Dive: 为什么用原始轨迹反而更差？
+
+这是一个非常反直觉但深刻的发现。直接喂给模型原始的交互记录，不仅没有帮助，反而引入了大量的噪声和冗余。这直接证明了 “抽象 (Abstraction) 优于 记忆 (Memorization)”。如果你只是死记硬背，遇到稍微变一点的题目就挂了；只有理解了原理（技能），才能举一反三。
+
+3.
+
+去掉冷启动 SFT (w/o Cold-Start SFT)：性能下降 20%。说明 Base Model 必须先通过模仿学习，“学会如何使用技能”，否则给它技能库它也不会查。
+
+4.
+
+去掉动态进化 (w/o Dynamic Evolution)：性能下降 5.5%。说明技能库不能是死的，必须随着 Agent 能力的提升而不断迭代。
+
+•
+
+技能库生长 (Skill Library Growth)：如图 3 所示，技能数量从初始的 55 个增长到了训练结束时的 100 个。其中，特定任务技能的增长最快，说明 Agent 在不断适应各种具体的环境挑战。
+
+•
+
+上下文效率 (Context Efficiency)：如图 4 所示，相比于使用 Raw Memory，SKILLRL 的 Prompt 长度反而更短（减少了 10.3%）。Less is More，用更少的 Token 传达了更核心的策略，这不仅省钱，还让模型的注意力更集中。
+
+作者展示了几个有趣的 Case（图 6）：
+
+•
+
+在 WebShop 中，Agent 学会了结合通用策略 “Prioritize Core Keywords” (优先核心关键词) 和特定技巧 “Focus Key Query”，从而在预算有限的情况下买到最对的东西。
+
+•
+
+在 ALFWorld 中，Agent 掌握了 “No Appliance Before Object” 这种逻辑——手里还没拿东西呢，别先去开微波炉。
+
+这证明 Agent 不是在机械模仿，而是真的理解了任务逻辑 (Task Logic)。
+
+本章小结
+
+第四章通过扎实的实验数据，全方位验证了 SKILLRL 的有效性。它证明了三个核心观点：1）抽象的技能远比原始的记忆更有效；2）协同进化是打破性能天花板的关键；3）小模型+好方法完全可以战胜大模型。这些发现为未来的 Agent 设计提供了非常宝贵的实证依据。
+
+6. Conclusion (结论)
+
+文章的最后，作者对全文进行了总结。这不仅是对 SKILLRL 框架的概括，也是对“什么样的 Agent 才是好 Agent”这一问题的最终回答。
+
+本文正式提出了 SKILLRL，这是一个专为 LLM Agents 设计的、通过递归技能增强 (Recursive Skill-Augmented) 进行强化学习的框架。
+
+它的核心贡献在于两点：
+
+1.
+
+抽象 (Abstraction)：将原始的交互轨迹（Raw Trajectories）蒸馏成了紧凑、可复用的技能 (Skills)。这解决了长上下文带来的噪声和成本问题。
+
+2.
+
+进化 (Evolution)：在训练过程中实现了动态的技能进化。这解决了静态知识库无法适应复杂多变环境的问题。
+
+实验结果强有力地支持了这一设计思路：SKILLRL 在 ALFWorld 和 WebShop 上均取得了 SOTA (State-of-the-Art) 的性能，同时使用的上下文长度远少于基于记忆的方法。这证明了：“从经验到技能的抽象” (Abstraction from experience to skill) 是构建强大、样本高效 (Sample-efficient) Agent 的一条康庄大道。
+
+写在最后：关于 SKILLRL 的深度思考
+
+读完这篇论文，最大的感受是它把 Agent 的学习机制向人类的学习机制推进了一大步。
+
+我们人类在学习一项新任务（比如骑自行车或写代码）时，脑子里记住的绝不是一帧帧的画面或者一行行的 log（那是原始轨迹），而是提炼出了一套“心法”和“肌肉记忆”（这就是 Skills）。我们会在练习中不断调整这套心法（Skill Evolution），最终内化为一种直觉。
+
+SKILLRL 的启示在于：
+
+1.
+
+RAG 的尽头是抽象。单纯地堆砌向量数据库、检索原始文档，并不是长久之计。未来的知识管理和 Agent Memory，一定是通过模型辅助（如本文的 Teacher Model）进行高度结构化和抽象化的。
+
+2.
+
+小模型的逆袭之路。本文使用的 Base Model 只是 7B 的 Qwen2.5，却能通过优秀的架构设计打败许多更大的模型。这说明，在 Agent 领域，系统设计 (System Design) 的重要性不亚于模型本身的参数量。
+
+3.
+
+RL 与 Agent 的结合将更加紧密。GRPO 的应用证明了无需 Critic 也能高效训练 Agent。这种“以赛代练”、在交互中进化的范式，可能会是未来 Agent 落地的主流路径。
+
+希望这篇解读能给你带来启发。如果你在构建自己的 Agent，不妨思考一下：你的 Agent 是在“死记硬背”，还是在真正地“修炼技能”？
+
+关注，入轩，见微，知著。
